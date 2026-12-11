@@ -1,0 +1,146 @@
+---
+title: "fsbench report"
+format:
+  html:
+    css: report.css
+    toc: true
+    toc-title: Contents
+params:
+  EBS: examples/ebs.csv
+  EFS: examples/efs.csv
+  EFS1: examples/efs1.csv
+  NFS: examples/nfs.csv
+---
+
+```{r}
+#| label: setup
+#| echo: false
+#| message: false
+#| warning: false
+library(ggplot2)
+source("_functions-compare.R")
+results <- fsbench_report_init(params)
+
+show_results <- function(tasks, run_names = NULL, scales = "fixed") {
+  df <- results$take(tasks, run_names = run_names)
+  knitr::knit_print(fsbench_plot(df, scales = scales))
+  knitr::knit_print(fsbench_table(df))
+}
+```
+
+All times are in seconds (lower is better).
+
+Note that the "EFS" flavor is EFS in Multiple Availability Zone mode, and "EFS1" is EFS in Single Availability Zone mode.
+
+## Install packages
+
+Installation of R packages is significantly affected by disk I/O, but still quite usable under EFS.
+
+```{r}
+#| label: install-serial
+show_results(c("Install MASS", "Install lattice"))
+```
+
+One notable outlier is BH, which is a worst-case scenario for distributed filesystems: it contains nearly 13,000 small files (C++ header files that comprise a significant subset of the [Boost](https://www.boost.org/) library). Installing BH on EFS is so much slower than usual that users commonly think the session has hung.
+
+```{r}
+#| label: install-bh
+#| fig-width: 3.5
+show_results(c("Install BH"))
+```
+
+## Write CSV
+
+```{r}
+#| label: write-csv-small
+# These tests are not that useful. Take them, but don't display them.
+df <- results$take(sprintf("Write CSV, %s", c("10KB", "1MB", "100MB", "1GB")))
+```
+
+Each of the following tests writes 100MB of CSV data, distributed over different numbers of files. The greater the number of files, the smaller each individual CSV file is; for example, 100MB over 1,000 files results in each file being 100KB, while 100MB over 10,000 files results in each file being 10KB.
+
+The collective overhead of EFS increases as we write to greater numbers of smaller files.
+
+```{r}
+#| label: write-csv-100mb
+show_results(sprintf("Write CSV, 100MB over %s files", 10^(1:4)),
+  scales = "free")
+```
+
+## Read CSV
+
+```{r}
+#| label: read-csv-small
+# These tests are not that useful. Take them, but don't display them.
+df <- results$take(sprintf("Read CSV, %s", c("10KB", "1MB", "100MB", "1GB")))
+```
+
+Reading small files from EFS is slower than from EBS/NFS, but the difference is of a smaller magnitude than writing.
+
+```{r}
+#| label: read-csv-100mb
+show_results(sprintf("Read CSV, 100MB over %s files", 10^(1:4)),
+  scales = "free")
+```
+
+## FST reads
+
+FST read results are similar to CSV reads, despite ostensibly performing random reads instead of sequential. This may be because of aggressive prefetching due to Amazon's recommended NFS client configuration values.
+
+```{r}
+#| label: fst-reads
+show_results(sprintf("FST random reads, 100MB over %s*%s reads", 10^(1:4), c("10MB", "1MB", "100KB", "10KB")),
+  scales = "free")
+```
+
+## Realistic CSV reads
+
+This test reads real CRAN daily download log files, each about 60MB.
+
+```{r}
+#| label: cran-fread
+#| fig-width: 3.5
+show_results("Read 14 days of CRAN logs with fread")
+```
+
+```{r}
+#| label: cran-vroom
+#| fig-width: 3.5
+show_results("Sample 5000 rows from each of 14 CRAN logs with vroom")
+```
+
+## Parallel 1GB reads/writes
+
+This measures using `dd` to write 1GB using 2, 4, 8, and 16 worker processes, all on a single node. Note that *each* worker writes 1GB; as the number of workers increases, so does the total amount of data being written.
+
+```{r}
+#| label: dd-write-1gb
+show_results("DD write, 1GB")
+```
+
+```{r}
+#| label: dd-read-1gb
+show_results("DD read, 1GB")
+```
+
+## Parallel 10KB reads/writes
+
+Similar to the previous "Parallel 1GB reads/writes", but this time, with each worker reading 1000 x 10KB files.
+
+```{r}
+#| label: dd-write-10mb-1000files
+show_results("DD write, 10MB over 1000 files")
+```
+
+```{r}
+#| label: dd-read-10mb-1000files
+show_results("DD read, 10MB over 1000 files")
+```
+
+```{r}
+#| label: remaining
+remaining <- results$remaining()
+if (nrow(remaining) > 0) {
+  warning("Unreported task(s) detected: ", paste(paste0("'", unique(remaining$task), "'"), collapse = ", "))
+}
+```

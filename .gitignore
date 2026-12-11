@@ -3,3 +3,6 @@
 .RData
 .Ruserdata
 *.csv
+report.html
+report_files/
+/.quarto/
